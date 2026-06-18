@@ -4,7 +4,7 @@
 
 <h1 align="center">Clipsaw</h1>
 
-<p align="center">ローカル環境で動作する動画・音声カッター Web アプリ。Docker 上で完結し、ホスト環境を汚さない。</p>
+<p align="center">ローカルの動画・音声ファイルを分割・結合するネイティブデスクトップアプリ。Tauri 製で、メディア処理はすべてマシン内で完結する。</p>
 
 長時間の録音・録画ファイルを任意の区間で分割・書き出す。複数ファイルにまたがる録音・録画にも対応し、事前結合してから作業できる。
 
@@ -19,67 +19,91 @@
 
 | レイヤー | 技術 |
 |---|---|
-| フレームワーク | Next.js 15 (App Router) + TypeScript |
-| UI | shadcn/ui + Tailwind CSS (ダークテーマ) |
+| アプリフレームワーク | Tauri 2.x (ネイティブデスクトップ) |
+| バックエンド | Rust (コマンド処理・DB・FFmpeg 制御) |
+| フロントエンド | Next.js 16 (App Router, static export) + TypeScript |
+| UI | shadcn/ui + Tailwind CSS 4 (ダークテーマ) |
 | 波形描画 | Canvas API |
-| メディア処理 | FFmpeg (child_process) |
-| DB | SQLite + Drizzle ORM |
-| コンテナ | Docker (node:20-slim + ffmpeg) |
+| メディア処理 | FFmpeg (sidecar バイナリ) |
+| DB | SQLite (rusqlite, bundled) |
+
+## 前提
+
+- [Rust](https://www.rust-lang.org/) (stable)
+- Node.js + [pnpm](https://pnpm.io/)
+- [Tauri CLI](https://tauri.app/) — `cargo install tauri-cli` または `cargo tauri` が使えること
+
+### FFmpeg / FFprobe sidecar の配置
+
+メディア処理は同梱の sidecar バイナリを使う。ビルド前に、プラットフォームの target triple 付きで静的バイナリを `src-tauri/bin/` に配置する必要がある。
+
+```
+src-tauri/bin/ffmpeg-<target-triple>
+src-tauri/bin/ffprobe-<target-triple>
+```
+
+例 (Apple Silicon macOS):
+
+```
+src-tauri/bin/ffmpeg-aarch64-apple-darwin
+src-tauri/bin/ffprobe-aarch64-apple-darwin
+```
+
+target triple は `rustc -Vv | grep host` で確認できる。
 
 ## セットアップ
 
 ```bash
 git clone <repo-url> && cd clipsaw
-```
-
-分割したいメディアファイルを `input/` ディレクトリに配置する。
-
-```bash
-mkdir -p input output data
-# input/ にメディアファイルを置く
+pnpm install
 ```
 
 ## 使い方
 
-### 開発モード (ホットリロード)
+### 開発モード (ネイティブアプリ + ホットリロード)
 
 ```bash
-make dev
+make tauri-dev
+# または: cargo tauri dev
 ```
 
-### 本番モード
+### プロダクションビルド
 
 ```bash
-make prod
+make tauri-build
+# または: cargo tauri build
 ```
 
-いずれも http://localhost:3501 でアクセス。
+ビルド成果物 (`.app` / `.dmg` 等) は `src-tauri/target/release/bundle/` に出力される。
 
 ### その他のコマンド
 
 ```bash
-make stop     # コンテナ停止
-make clean    # コンテナ停止 + イメージ削除
-make release  # git tag + push + GitHub Release 作成
+npm test          # Vitest 一回実行
+npm run test:watch  # Vitest ウォッチモード
+make release      # git tag + push + GitHub Release 作成
 ```
 
 ## ワークフロー
 
-1. **プロジェクト作成** — ファイルを選択し、プロジェクト名を付ける
-2. **結合** (複数ファイル時) — 同一形式のファイルを自動結合
-3. **プレビュー** — 動画再生 / 波形表示でメディアを確認
-4. **タイムライン編集** — 分割ポイントを設定 (現在の再生位置から Set From / Set To)
-5. **分割実行** — copy モード (無劣化) または mp3 変換で書き出し
+1. **入出力ディレクトリ設定** — アプリ内で入力 / 出力ディレクトリを指定
+2. **プロジェクト作成** — ファイルを選択し、プロジェクト名を付ける
+3. **結合** (複数ファイル時) — 同一形式のファイルを自動結合
+4. **プレビュー** — 動画再生 / 波形表示でメディアを確認
+5. **タイムライン編集** — 分割ポイントを設定 (現在の再生位置から Set From / Set To)
+6. **分割実行** — copy モード (無劣化) または mp3 変換で書き出し
 
-出力は `output/` ディレクトリに保存される。
+分割・結合はバックグラウンドで実行され、進捗はリアルタイムに表示される。
 
-## ディレクトリ構成
+## データの保存先
 
-| パス | 用途 |
+DB・波形キャッシュ・結合済ファイルは OS のアプリデータディレクトリ (`appDataDir`) 配下に保存される。
+
+| 内容 | 場所 |
 |---|---|
-| `input/` | 入力メディアファイル (読み取り専用) |
-| `output/` | 分割出力ファイル |
-| `data/` | SQLite DB, 波形キャッシュ, 結合済ファイル |
+| SQLite DB | `appDataDir/clipsaw.db` |
+| 波形キャッシュ | `appDataDir/waveform-cache/` |
+| 入力 / 出力ディレクトリ | アプリ内設定で指定 |
 
 ## ライセンス
 
