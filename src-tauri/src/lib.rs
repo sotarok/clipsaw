@@ -57,6 +57,7 @@ pub fn run() {
             commands::start_split,
             commands::start_concat,
             commands::generate_waveform,
+            commands::ensure_preview_path,
             commands::open_folder,
             commands::get_app_dirs,
             commands::set_input_dir,

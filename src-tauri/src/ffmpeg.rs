@@ -307,6 +307,54 @@ where
     }
 }
 
+/// Detect whether the file's video stream is HEVC tagged as `hev1`.
+/// macOS WKWebView's HTML5 <video> only plays HEVC tagged as `hvc1`.
+pub async fn needs_hvc1_repackage(file_path: &str) -> Result<bool, String> {
+    let ffprobe = sidecar_path("ffprobe")?;
+    let output = Command::new(&ffprobe)
+        .args([
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=codec_name,codec_tag_string",
+            "-of", "default=nw=1:nk=1",
+            file_path,
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("Failed to run ffprobe: {e}"))?;
+    if !output.status.success() {
+        return Ok(false);
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut lines = stdout.lines().map(|s| s.trim());
+    let codec = lines.next().unwrap_or("");
+    let tag = lines.next().unwrap_or("");
+    Ok(codec == "hevc" && tag == "hev1")
+}
+
+/// Remux a HEVC mp4 from `hev1` to `hvc1` codec tag without re-encoding.
+pub async fn repackage_hvc1(input: &str, output: &str) -> Result<(), String> {
+    let ffmpeg = sidecar_path("ffmpeg")?;
+    let result = Command::new(&ffmpeg)
+        .args([
+            "-y",
+            "-i", input,
+            "-c", "copy",
+            "-tag:v", "hvc1",
+            "-movflags", "+faststart",
+            output,
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("Failed to run ffmpeg: {e}"))?;
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let tail: String = stderr.chars().rev().take(500).collect::<String>().chars().rev().collect();
+        return Err(format!("ffmpeg repackage failed: {tail}"));
+    }
+    Ok(())
+}
+
 /// Generate raw PCM data for waveform visualization
 pub async fn generate_pcm(
     file_path: &str,

@@ -38,6 +38,7 @@ export function MediaPreview({
   onVolumeChange,
 }: MediaPreviewProps) {
   const [peaks, setPeaks] = useState<WaveformPeak[]>([]);
+  const [playablePath, setPlayablePath] = useState<string>("");
   const [muted, setMuted] = useState(false);
   const prevVolumeRef = useRef(volume);
 
@@ -59,6 +60,28 @@ export function MediaPreview({
       });
   }, [mediaPath]);
 
+  // Resolve a playable path. For HEVC mp4 tagged as `hev1`, the backend
+  // remuxes to `hvc1` (no re-encode) and returns the cached path; otherwise
+  // returns the original path unchanged.
+  useEffect(() => {
+    if (!mediaPath) {
+      setPlayablePath("");
+      return;
+    }
+    let cancelled = false;
+    invoke<string>("ensure_preview_path", { filePath: mediaPath })
+      .then((p) => {
+        if (!cancelled) setPlayablePath(p);
+      })
+      .catch((err) => {
+        console.error("[preview] ensure_preview_path failed:", err);
+        if (!cancelled) setPlayablePath(mediaPath);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mediaPath]);
+
   const toggleMute = () => {
     if (muted) {
       onVolumeChange(prevVolumeRef.current || 1);
@@ -69,14 +92,12 @@ export function MediaPreview({
     }
   };
 
-  // Use Tauri asset protocol for media files
-  const mediaUrl = mediaPath ? convertFileSrc(mediaPath) : "";
-  // Debug: log the resolved media URL
+  const mediaUrl = playablePath ? convertFileSrc(playablePath) : "";
   useEffect(() => {
     if (mediaUrl) {
-      console.log("[media] path:", mediaPath, "→ url:", mediaUrl);
+      console.log("[media] path:", mediaPath, "→ playable:", playablePath, "→ url:", mediaUrl);
     }
-  }, [mediaUrl, mediaPath]);
+  }, [mediaUrl, mediaPath, playablePath]);
 
   return (
     <div className="space-y-2">

@@ -766,6 +766,54 @@ pub async fn generate_waveform(
 }
 
 #[tauri::command]
+pub async fn ensure_preview_path(
+    state: State<'_, Arc<AppState>>,
+    file_path: String,
+) -> Result<String, String> {
+    let full_path = if Path::new(&file_path).is_absolute() {
+        PathBuf::from(&file_path)
+    } else {
+        let input_dir = state
+            .input_dir
+            .read()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .ok_or("Input directory not configured")?;
+        input_dir.join(&file_path)
+    };
+    let full_path_str = full_path.to_string_lossy().to_string();
+
+    if !ffmpeg::needs_hvc1_repackage(&full_path_str).await? {
+        return Ok(full_path_str);
+    }
+
+    let cache_dir = state.data_dir.join("preview-cache");
+    fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("Failed to create preview cache dir: {e}"))?;
+
+    let metadata = fs::metadata(&full_path).map_err(|e| format!("File not found: {e}"))?;
+    let size = metadata.len();
+    let mtime = metadata
+        .modified()
+        .map(|t| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+
+    let mut hasher = Md5::new();
+    hasher.update(format!("{full_path_str}:{size}:{mtime}"));
+    let cache_key = format!("{:x}", hasher.finalize());
+    let cache_path = cache_dir.join(format!("{cache_key}.mp4"));
+
+    if !cache_path.exists() {
+        ffmpeg::repackage_hvc1(&full_path_str, cache_path.to_str().unwrap_or("")).await?;
+    }
+    Ok(cache_path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 pub async fn open_folder(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
