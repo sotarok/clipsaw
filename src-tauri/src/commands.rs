@@ -377,6 +377,8 @@ pub async fn start_split(
         .clone()
         .ok_or("Output directory not configured")?;
 
+    validate_segments(&segments)?;
+
     // Determine input file
     let input_file = if let Some(ref concat_path) = project.concat_file_path {
         PathBuf::from(concat_path)
@@ -882,6 +884,29 @@ pub async fn set_output_dir(
     Ok(())
 }
 
+fn format_clock(sec: f64) -> String {
+    let total = sec.max(0.0) as u64;
+    format!("{}:{:02}:{:02}", total / 3600, (total / 60) % 60, total % 60)
+}
+
+/// ffmpeg は `-to` が `-ss` 以下だと "Invalid argument" (exit 234) で止まり、原因が画面に出ないため、実行前に弾く。
+fn validate_segments(segments: &[SplitSegment]) -> Result<(), String> {
+    if segments.is_empty() {
+        return Err("分割する区間がありません".to_string());
+    }
+    for seg in segments {
+        if !(seg.to > seg.from) {
+            return Err(format!(
+                "「{}」の終了位置 ({}) が開始位置 ({}) より後になっていません。終了位置を設定してください",
+                seg.name,
+                format_clock(seg.to),
+                format_clock(seg.from)
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn sanitize_dir_name(name: &str) -> String {
     name.chars()
         .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
@@ -901,4 +926,31 @@ pub fn load_config(path: &Path) -> serde_json::Value {
 pub fn save_config(path: &Path, config: &serde_json::Value) -> Result<(), String> {
     let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
     fs::write(path, json).map_err(|e| format!("Failed to save config: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(name: &str, from: f64, to: f64) -> SplitSegment {
+        SplitSegment { name: name.to_string(), from, to }
+    }
+
+    #[test]
+    fn validate_segments_accepts_forward_ranges() {
+        assert!(validate_segments(&[seg("a", 0.0, 10.0), seg("b", 10.0, 20.5)]).is_ok());
+    }
+
+    #[test]
+    fn validate_segments_rejects_unset_end() {
+        let err = validate_segments(&[seg("a", 0.0, 10.0), seg("clip", 160.8, 0.0)]).unwrap_err();
+        assert!(err.contains("「clip」"), "{err}");
+        assert!(err.contains("0:02:40"), "{err}");
+    }
+
+    #[test]
+    fn validate_segments_rejects_zero_length_and_empty() {
+        assert!(validate_segments(&[seg("a", 5.0, 5.0)]).is_err());
+        assert!(validate_segments(&[]).is_err());
+    }
 }

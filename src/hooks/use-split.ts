@@ -36,7 +36,12 @@ export function useSplit() {
         setProgress(data);
 
         if (data.status === "complete") {
-          setOutputDir(data.outputDir || null);
+          // バックエンドは途中の失敗も status "complete" で送り、outputDir に "Error: ..." を入れてくる
+          if (data.outputDir?.startsWith("Error: ")) {
+            setError(data.outputDir.slice("Error: ".length));
+          } else {
+            setOutputDir(data.outputDir || null);
+          }
           setIsRunning(false);
           if (unlistenRef.current) {
             unlistenRef.current();

@@ -223,8 +223,15 @@ where
     let stderr = child.stderr.take().ok_or("No stderr")?;
     let reader = BufReader::new(stderr);
     let mut lines = reader.lines();
+    let mut log_tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
 
     while let Ok(Some(line)) = lines.next_line().await {
+        if !line.contains('=') || line.contains(' ') {
+            if log_tail.len() == 5 {
+                log_tail.pop_front();
+            }
+            log_tail.push_back(line.clone());
+        }
         if let Some(caps) = line.strip_prefix("out_time_ms=") {
             if let Ok(us) = caps.trim().parse::<i64>() {
                 if duration > 0.0 {
@@ -245,7 +252,8 @@ where
         on_progress(100);
         Ok(())
     } else {
-        Err(format!("ffmpeg split exited with code {:?}", status.code()))
+        let detail = log_tail.into_iter().collect::<Vec<_>>().join(" / ");
+        Err(format!("ffmpeg split exited with code {:?}: {detail}", status.code()))
     }
 }
 
